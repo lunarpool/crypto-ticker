@@ -293,8 +293,13 @@
   // ------------------------------------------------------------ historie (ukládá ji service worker)
   function loadHistory() {
     if (!("indexedDB" in window)) return;
-    const req = indexedDB.open("crypto-ticker", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
+    // Verze a úložiště stejně jako v sw.js (messages = historie, seen = id událostí kvůli duplicitám).
+    const req = indexedDB.open("crypto-ticker", 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("messages")) db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
+      if (!db.objectStoreNames.contains("seen")) db.createObjectStore("seen", { keyPath: "id" });
+    };
     req.onsuccess = () => {
       const db = req.result;
       const tx = db.transaction("messages", "readonly");
