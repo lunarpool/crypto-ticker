@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1c1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Crypto Ticker">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<title>Crypto Ticker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg: #1c1c1c; --card: #2b2b2b; --line: #3a3a3a; --text: #f3f3f3; --muted: #a8a8a8; --accent: #089981; --warn: #f5c542; --bad: #f23645; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  main { max-width: 480px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 12px; margin: 8px 0 20px; }
+  header img { width: 40px; height: 40px; border-radius: 10px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  h2 { font-size: 15px; margin: 24px 0 8px; color: var(--muted); font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 4px; }
+  input { width: 100%; font: inherit; color: var(--text); background: #1f1f1f; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  input.code { font: 600 24px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 3px; text-transform: uppercase; }
+  button { width: 100%; margin-top: 16px; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; color: #fff; background: var(--accent); border: 0; border-radius: 10px; padding: 14px; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; }
+  ol { margin: 8px 0 0; padding-left: 20px; }
+  li { margin: 6px 0; }
+  .status { margin-top: 14px; font-size: 15px; }
+  .status.ok { color: var(--accent); }
+  .status.warn { color: var(--warn); }
+  .status.bad { color: var(--bad); }
+  .msg { padding: 10px 0; border-top: 1px solid var(--line); }
+  .msg:first-child { border-top: 0; padding-top: 0; }
+  .msg .t { font-weight: 600; }
+  .msg .b { white-space: pre-line; font-size: 14px; }
+  .msg .w { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .hidden { display: none !important; }
+  .share { display: inline-block; width: 18px; height: 18px; vertical-align: -3px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon-192.png" alt="">
+    <div>
+      <h1>Crypto Ticker</h1>
+      <div class="muted" id="subtitle"></div>
+    </div>
+  </header>
+
+  <!-- iPhone v Safari: nejdřív přidat na plochu (notifikace fungují jen v aplikaci z plochy). -->
+  <section id="install" class="card hidden">
+    <div id="installTitle" style="font-weight:600"></div>
+    <ol id="installSteps"></ol>
+    <div class="muted" id="installNote" style="margin-top:10px"></div>
+  </section>
+
+  <section id="unsupported" class="card hidden">
+    <div id="unsupportedText"></div>
+  </section>
+
+  <section id="connect" class="card hidden">
+    <div id="connectIntro"></div>
+    <label for="code" id="codeLabel"></label>
+    <input id="code" class="code" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="7" placeholder="ABC-123">
+    <label for="name" id="nameLabel"></label>
+    <input id="name" maxlength="40" autocomplete="off">
+    <button id="connectButton"></button>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section id="connected" class="card hidden">
+    <div class="status ok" id="connectedText" style="margin-top:0"></div>
+    <div class="muted" id="connectedNote" style="margin-top:6px"></div>
+    <button id="again" class="secondary"></button>
+  </section>
+
+  <h2 id="historyTitle" class="hidden"></h2>
+  <section id="history" class="card hidden"></section>
+</main>
+
+<script>
+"use strict";
+(function () {
+  const PAIR_INFO = "crypto-ticker-pair v1";
+  const MAILBOX = "https://ntfy.sh/";
+  const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const cs = /^(cs|sk)\b/i.test(navigator.language || "");
+  const T = (en, czech) => (cs ? czech : en);
+  document.documentElement.lang = cs ? "cs" : "en";
+
+  const $ = (id) => document.getElementById(id);
+  const show = (id, on) => $(id).classList.toggle("hidden", !on);
+  const ua = navigator.userAgent || "";
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.crypto && crypto.subtle;
+
+  // ------------------------------------------------------------ texty
+  $("subtitle").textContent = T("Notifications from your computer", "Notifikace z vašeho počítače");
+  $("installTitle").textContent = T("First add this page to the home screen", "Nejdřív přidejte stránku na plochu");
+  $("installSteps").innerHTML = "";
+  [
+    T("Tap the Share button at the bottom of the screen.", "Klepněte dole na tlačítko Sdílet."),
+    T("Choose Add to Home Screen, then Add.", "Zvolte Přidat na plochu a potom Přidat."),
+    T("Open Crypto Ticker from the home screen and tap Connect.", "Otevřete Crypto Ticker z plochy a klepněte na Připojit.")
+  ].forEach((s) => { const li = document.createElement("li"); li.textContent = s; $("installSteps").appendChild(li); });
+  $("installNote").textContent = T("Notifications on iPhone need iOS 16.4 or later. The code from the computer is kept.",
+    "Notifikace na iPhonu potřebují iOS 16.4 nebo novější. Kód z počítače zůstane zachovaný.");
+  $("unsupportedText").textContent = T("This browser cannot receive notifications from the web. Open the page in the phone's default browser.",
+    "Tento prohlížeč neumí přijímat notifikace z webu. Otevřete stránku ve výchozím prohlížeči telefonu.");
+  $("connectIntro").textContent = T("Connect this phone to Crypto Ticker on your computer. In the app, open Settings → Phone → Connect a phone.",
+    "Připojte tento telefon ke Crypto Tickeru v počítači. V aplikaci otevřete Nastavení → Telefon → Připojit telefon.");
+  $("codeLabel").textContent = T("Code from the computer", "Kód z počítače");
+  $("nameLabel").textContent = T("Name of this phone", "Název tohoto telefonu");
+  $("connectButton").textContent = T("Connect", "Připojit");
+  $("connectedNote").textContent = T("Notifications from the computer will arrive here. Tap a notification to see the last 20.",
+    "Sem budou chodit notifikace z počítače. Klepnutím na notifikaci uvidíte posledních 20.");
+  $("again").textContent = T("Connect to a computer again", "Připojit k počítači znovu");
+  $("historyTitle").textContent = T("Recent notifications", "Poslední notifikace");
+
+  // ------------------------------------------------------------ kód
+  function normalizeCode(text) {
+    let out = "";
+    for (const ch of (text || "").toUpperCase()) if (ALPHABET.indexOf(ch) >= 0) out += ch;
+    return out.slice(0, 6);
+  }
+  function displayCode(code) { return code.length > 3 ? code.slice(0, 3) + "-" + code.slice(3) : code; }
+
+  const params = new URLSearchParams(location.search);
+  let code = normalizeCode(params.get("c"));
+  try {
+    if (code) localStorage.setItem("pairCode", JSON.stringify({ code: code, at: Date.now() }));
+    else {
+      const saved = JSON.parse(localStorage.getItem("pairCode") || "null");
+      if (saved && Date.now() - saved.at < 10 * 60 * 1000) code = saved.code;
+    }
+  } catch (e) {}
+  $("code").value = displayCode(code);
+  $("code").addEventListener("input", () => {
+    const c = normalizeCode($("code").value);
+    const d = displayCode(c);
+    if ($("code").value !== d) $("code").value = d;
+  });
+  $("name").value = isIos ? "iPhone" : isAndroid ? "Android" : T("Phone", "Telefon");
+
+  // ------------------------------------------------------------ pomocné
+  const enc = (s) => new TextEncoder().encode(s);
+  function b64url(buf) {
+    const bytes = new Uint8Array(buf);
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function fromB64url(text) {
+    const s = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4));
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  function sameBytes(a, b) {
+    if (!a || !b) return false;
+    a = new Uint8Array(a); b = new Uint8Array(b);
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function setStatus(text, kind) {
+    $("status").textContent = text;
+    $("status").className = "status" + (kind ? " " + kind : "");
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** Zprávy ve schránce (téma ctpair_KÓD_v1), nejstarší první. */
+  async function readMailbox(topic) {
+    const r = await fetch(MAILBOX + topic + "/json?poll=1&since=all", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const text = await r.text();
+    const out = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const env = JSON.parse(line);
+        if (env.event !== "message" || !env.message) continue;
+        out.push(JSON.parse(env.message));
+      } catch (e) {}
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ připojení
+  async function connect() {
+    const c = normalizeCode($("code").value);
+    if (c.length !== 6) { setStatus(T("Enter the 6-character code shown on the computer.", "Zadejte šestimístný kód z počítače."), "warn"); return; }
+    const name = ($("name").value || "").trim() || T("Phone", "Telefon");
+    $("connectButton").disabled = true;
+    try {
+      // Povolení musí přijít přímo z klepnutí (iPhone).
+      setStatus(T("Allow notifications…", "Povolte oznámení…"));
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setStatus(T("Notifications are not allowed. Allow them for this page in the phone settings and try again.",
+          "Oznámení nejsou povolená. Povolte je pro tuto stránku v nastavení telefonu a zkuste to znovu."), "bad");
+        return;
+      }
+
+      setStatus(T("Looking for the computer…", "Hledám počítač…"));
+      const topic = "ctpair_" + c + "_v1";
+      const hello = (await readMailbox(topic)).filter((m) => m.t === "pc").pop();
+      if (!hello || !hello.vapid || !hello.key) {
+        setStatus(T("The code was not found or has expired. Create a new code in the app on the computer.",
+          "Kód se nenašel nebo vypršel. Vytvořte v aplikaci na počítači nový kód."), "bad");
+        return;
+      }
+
+      setStatus(T("Subscribing to notifications…", "Přihlašuji odběr notifikací…"));
+      const reg = await navigator.serviceWorker.register("sw.js");
+      await navigator.serviceWorker.ready;
+      const serverKey = fromB64url(hello.vapid);
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && !sameBytes(sub.options && sub.options.applicationServerKey, serverKey)) { await sub.unsubscribe(); sub = null; }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
+      const json = sub.toJSON();
+
+      // Odběr se do schránky posílá zašifrovaný: ECDH P-256 s jednorázovým klíčem počítače → HKDF → AES-128-GCM.
+      setStatus(T("Sending to the computer…", "Posílám do počítače…"));
+      const pcKey = await crypto.subtle.importKey("raw", fromB64url(hello.key), { name: "ECDH", namedCurve: "P-256" }, false, []);
+      const mine = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+      const secret = await crypto.subtle.deriveBits({ name: "ECDH", public: pcKey }, mine.privateKey, 256);
+      const hkdf = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
+      const keyBits = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc(PAIR_INFO) }, hkdf, 128);
+      const aes = await crypto.subtle.importKey("raw", keyBits, "AES-GCM", false, ["encrypt"]);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const device = { name: name, platform: isIos ? "ios" : isAndroid ? "android" : "other", endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth };
+      const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, aes, enc(JSON.stringify(device)));
+      const pub = await crypto.subtle.exportKey("raw", mine.publicKey);
+      const body = JSON.stringify({ t: "dev", key: b64url(pub), iv: b64url(iv), data: b64url(data) });
+      const r = await fetch(MAILBOX + topic, { method: "POST", body: body });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+
+      setStatus(T("Waiting for the computer to confirm…", "Čekám na potvrzení z počítače…"));
+      for (let i = 0; i < 30; i++) {
+        await sleep(2000);
+        const ok = (await readMailbox(topic)).filter((m) => m.t === "ok").pop();
+        if (ok) {
+          try { localStorage.removeItem("pairCode"); localStorage.setItem("pairedName", ok.name || name); } catch (e) {}
+          history.replaceState(null, "", location.pathname);
+          showConnected(ok.name || name);
+          return;
+        }
+      }
+      setStatus(T("The computer did not confirm. Is the app running with the pairing window open?",
+        "Počítač nepotvrdil. Běží aplikace a je otevřené okno pro připojení?"), "bad");
+    } catch (e) {
+      setStatus(T("Connecting failed: ", "Připojení selhalo: ") + (e && e.message ? e.message : e), "bad");
+    } finally {
+      $("connectButton").disabled = false;
+    }
+  }
+
+  function showConnected(name) {
+    show("connect", false);
+    show("connected", true);
+    $("connectedText").textContent = "✓ " + T("Connected as ", "Připojeno jako ") + name;
+    loadHistory();
+  }
+
+  $("connectButton").addEventListener("click", connect);
+  $("again").addEventListener("click", () => { show("connected", false); show("connect", true); setStatus(""); $("code").focus(); });
+
+  // ------------------------------------------------------------ historie (ukládá ji service worker)
+  function loadHistory() {
+    if (!("indexedDB" in window)) return;
+    const req = indexedDB.open("crypto-ticker", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction("messages", "readonly");
+      const all = tx.objectStore("messages").getAll();
+      all.onsuccess = () => {
+        const list = (all.result || []).slice().reverse();
+        const box = $("history");
+        box.innerHTML = "";
+        for (const m of list) {
+          const div = document.createElement("div");
+          div.className = "msg";
+          const t = document.createElement("div"); t.className = "t"; t.textContent = m.title;
+          const b = document.createElement("div"); b.className = "b"; b.textContent = m.body;
+          const w = document.createElement("div"); w.className = "w";
+          w.textContent = new Date(m.ts).toLocaleString(cs ? "cs-CZ" : undefined, { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+          div.appendChild(t); if (m.body) div.appendChild(b); div.appendChild(w);
+          box.appendChild(div);
+        }
+        show("historyTitle", list.length > 0);
+        show("history", list.length > 0);
+        db.close();
+      };
+    };
+  }
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.type === "changed") loadHistory(); });
+
+  // ------------------------------------------------------------ start
+  async function start() {
+    if (isIos && !standalone && !supported) { show("install", true); return; }
+    if (!supported) { show("unsupported", true); return; }
+    let sub = null;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) sub = await reg.pushManager.getSubscription();
+    } catch (e) {}
+    let pairedName = null;
+    try { pairedName = localStorage.getItem("pairedName"); } catch (e) {}
+    if (sub && !code && Notification.permission === "granted") showConnected(pairedName || $("name").value);
+    else { show("connect", true); loadHistory(); }
+  }
+  start();
+})();
+</script>
+</body>
+</html>
