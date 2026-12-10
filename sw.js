@@ -4,16 +4,48 @@
 "use strict";
 
 const DB_NAME = "crypto-ticker";
+const DB_VERSION = 2;
 const STORE = "messages";
+const SEEN = "seen";
 const KEEP = 20;
+// Stejná událost z více počítačů (SPECIFIKACE 18.10.8): druhá zpráva se stejným id do 15 minut je duplicita.
+const DUPLICATE_MS = 15 * 60 * 1000;
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
+      if (!db.objectStoreNames.contains(SEEN)) db.createObjectStore(SEEN, { keyPath: "id" });
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+/** true = tuto událost už telefon v posledních 15 minutách dostal (z jiného počítače); jinak si ji zapamatuje. */
+async function isDuplicate(id) {
+  if (!id) return false;
+  const db = await openDb();
+  const now = Date.now();
+  const result = await new Promise((resolve, reject) => {
+    const tx = db.transaction(SEEN, "readwrite");
+    const store = tx.objectStore(SEEN);
+    let dup = false;
+    const get = store.get(id);
+    get.onsuccess = () => {
+      dup = !!get.result && now - get.result.ts < DUPLICATE_MS;
+      if (!dup) store.put({ id: id, ts: now });
+      // Úklid: záznamy starší než den.
+      const all = store.getAll();
+      all.onsuccess = () => { for (const r of all.result) if (now - r.ts > 86400000) store.delete(r.id); };
+    };
+    tx.oncomplete = () => resolve(dup);
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  return result;
 }
 
 async function remember(msg) {
@@ -63,12 +95,21 @@ self.addEventListener("push", (event) => {
     );
     return;
   }
-  event.waitUntil(
-    remember({ title: title, body: msg.body || "", kind: msg.type || "", ts: msg.ts || Date.now() })
-      .catch(() => {})
-      .then(() => self.registration.showNotification(title, options))
-      .then(() => broadcast())
-  );
+  event.waitUntil((async () => {
+    let duplicate = false;
+    try { duplicate = await isDuplicate(msg.id); } catch (e) {}
+    if (duplicate) {
+      // Oznámení se zobrazit musí; tiše nahradí to předchozí se stejnou značkou a do historie nepřibude.
+      options.tag = msg.tag || msg.id;
+      options.renotify = false;
+      options.silent = true;
+      await self.registration.showNotification(title, options);
+      return;
+    }
+    try { await remember({ title: title, body: msg.body || "", kind: msg.type || "", ts: msg.ts || Date.now() }); } catch (e) {}
+    await self.registration.showNotification(title, options);
+    await broadcast();
+  })());
 });
 
 // Otevřená stránka si obnoví historii.
