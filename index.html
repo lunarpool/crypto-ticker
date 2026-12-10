@@ -13,7 +13,7 @@
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
-  :root { color-scheme: dark; --bg: #1c1c1c; --card: #2b2b2b; --line: #3a3a3a; --text: #f3f3f3; --muted: #a8a8a8; --accent: #089981; --warn: #f5c542; --bad: #f23645; }
+  :root { color-scheme: dark; --bg: #1c1c1c; --card: #2b2b2b; --line: #3a3a3a; --text: #f3f3f3; --muted: #a8a8a8; --accent: #089981; --button: #06705f; --ok: #2fc4a8; --warn: #f5c542; --bad: #ff6b76; }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
@@ -27,13 +27,13 @@
   label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 4px; }
   input { width: 100%; font: inherit; color: var(--text); background: #1f1f1f; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
   input.code { font: 600 24px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 3px; text-transform: uppercase; }
-  button { width: 100%; margin-top: 16px; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; color: #fff; background: var(--accent); border: 0; border-radius: 10px; padding: 14px; }
-  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button { width: 100%; margin-top: 16px; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1; color: #fff; background: var(--button); border: 0; border-radius: 10px; padding: 14px; }
+  button.secondary { background: transparent; color: var(--ok); border: 1px solid var(--line); }
   button:disabled { opacity: .5; }
   ol { margin: 8px 0 0; padding-left: 20px; }
   li { margin: 6px 0; }
   .status { margin-top: 14px; font-size: 15px; }
-  .status.ok { color: var(--accent); }
+  .status.ok { color: var(--ok); }
   .status.warn { color: var(--warn); }
   .status.bad { color: var(--bad); }
   .msg { padding: 10px 0; border-top: 1px solid var(--line); }
@@ -59,6 +59,10 @@
   <section id="install" class="card hidden">
     <div id="installTitle" style="font-weight:600"></div>
     <ol id="installSteps"></ol>
+    <div id="installCodeBox" class="hidden" style="margin-top:14px">
+      <div class="muted" id="installCodeLabel"></div>
+      <div id="installCode" class="code" style="font:600 28px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing:3px"></div>
+    </div>
     <div class="muted" id="installNote" style="margin-top:10px"></div>
   </section>
 
@@ -73,7 +77,7 @@
     <label for="name" id="nameLabel"></label>
     <input id="name" maxlength="40" autocomplete="off">
     <button id="connectButton"></button>
-    <div id="status" class="status"></div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
   </section>
 
   <section id="connected" class="card hidden">
@@ -113,10 +117,14 @@
     T("Choose Add to Home Screen, then Add.", "Zvolte Přidat na plochu a potom Přidat."),
     T("Open Crypto Ticker from the home screen and tap Connect.", "Otevřete Crypto Ticker z plochy a klepněte na Připojit.")
   ].forEach((s) => { const li = document.createElement("li"); li.textContent = s; $("installSteps").appendChild(li); });
-  $("installNote").textContent = T("Notifications on iPhone need iOS 16.4 or later. The code from the computer is kept.",
-    "Notifikace na iPhonu potřebují iOS 16.4 nebo novější. Kód z počítače zůstane zachovaný.");
-  $("unsupportedText").textContent = T("This browser cannot receive notifications from the web. Open the page in the phone's default browser.",
-    "Tento prohlížeč neumí přijímat notifikace z webu. Otevřete stránku ve výchozím prohlížeči telefonu.");
+  $("installNote").textContent = T("Notifications on iPhone need iOS 16.4 or later. If the code field is empty after opening from the home screen, type the code shown here or on the computer.",
+    "Notifikace na iPhonu potřebují iOS 16.4 nebo novější. Když bude po otevření z plochy pole s kódem prázdné, opište kód uvedený zde nebo na počítači.");
+  $("installCodeLabel").textContent = T("Your code", "Váš kód");
+  $("unsupportedText").textContent = isIos
+    ? T("Notifications need iOS 16.4 or later. Update the iPhone in Settings → General → Software Update and open Crypto Ticker from the home screen again.",
+      "Notifikace potřebují iOS 16.4 nebo novější. Aktualizujte iPhone v Nastavení → Obecné → Aktualizace softwaru a otevřete Crypto Ticker z plochy znovu.")
+    : T("This browser cannot receive notifications from the web. Open the page in the phone's default browser.",
+      "Tento prohlížeč neumí přijímat notifikace z webu. Otevřete stránku ve výchozím prohlížeči telefonu.");
   $("connectIntro").textContent = T("Connect this phone to Crypto Ticker on your computer. In the app, open Settings → Phone → Connect a phone.",
     "Připojte tento telefon ke Crypto Tickeru v počítači. V aplikaci otevřete Nastavení → Telefon → Připojit telefon.");
   $("codeLabel").textContent = T("Code from the computer", "Kód z počítače");
@@ -145,6 +153,7 @@
     }
   } catch (e) {}
   $("code").value = displayCode(code);
+  if (code.length === 6) { $("installCode").textContent = displayCode(code); show("installCodeBox", true); }
   $("code").addEventListener("input", () => {
     const c = normalizeCode($("code").value);
     const d = displayCode(c);
@@ -190,7 +199,9 @@
       try {
         const env = JSON.parse(line);
         if (env.event !== "message" || !env.message) continue;
-        out.push(JSON.parse(env.message));
+        const m = JSON.parse(env.message);
+        m._time = env.time || 0; // sekundy, čas uložení ve schránce
+        out.push(m);
       } catch (e) {}
     }
     return out;
@@ -204,18 +215,20 @@
     $("connectButton").disabled = true;
     try {
       // Povolení musí přijít přímo z klepnutí (iPhone).
-      setStatus(T("Allow notifications…", "Povolte oznámení…"));
+      setStatus(T("Allow notifications…", "Povolte notifikace…"));
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setStatus(T("Notifications are not allowed. Allow them for this page in the phone settings and try again.",
-          "Oznámení nejsou povolená. Povolte je pro tuto stránku v nastavení telefonu a zkuste to znovu."), "bad");
+          "Notifikace nejsou povolené. Povolte je pro tuto stránku v nastavení telefonu a zkuste to znovu."), "bad");
         return;
       }
 
       setStatus(T("Looking for the computer…", "Hledám počítač…"));
       const topic = "ctpair_" + c + "_v1";
       const hello = (await readMailbox(topic)).filter((m) => m.t === "pc").pop();
-      if (!hello || !hello.vapid || !hello.key) {
+      // Kód platí 10 minut; schránka drží zprávy déle, proto se stáří kontroluje tady (jinak by vznikl zbytečný odběr).
+      const expired = hello && hello._time && Date.now() / 1000 - hello._time > 10 * 60 + 30;
+      if (!hello || !hello.vapid || !hello.key || expired) {
         setStatus(T("The code was not found or has expired. Create a new code in the app on the computer.",
           "Kód se nenašel nebo vypršel. Vytvořte v aplikaci na počítači nový kód."), "bad");
         return;
@@ -260,7 +273,8 @@
       setStatus(T("The computer did not confirm. Is the app running with the pairing window open?",
         "Počítač nepotvrdil. Běží aplikace a je otevřené okno pro připojení?"), "bad");
     } catch (e) {
-      setStatus(T("Connecting failed: ", "Připojení selhalo: ") + (e && e.message ? e.message : e), "bad");
+      setStatus(T("Connecting failed. Check the internet connection and try again.", "Připojení selhalo. Zkontrolujte připojení k internetu a zkuste to znovu.")
+        + " (" + (e && e.message ? e.message : e) + ")", "bad");
     } finally {
       $("connectButton").disabled = false;
     }
@@ -309,7 +323,8 @@
 
   // ------------------------------------------------------------ start
   async function start() {
-    if (isIos && !standalone && !supported) { show("install", true); return; }
+    // iPhone mimo plochu: push tam nejde, i kdyby prohlížeč PushManager ukazoval.
+    if (isIos && !standalone) { show("install", true); return; }
     if (!supported) { show("unsupported", true); return; }
     let sub = null;
     try {
